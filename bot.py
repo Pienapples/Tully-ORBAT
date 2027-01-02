@@ -518,7 +518,7 @@ async def addpoints_command(
 @tree.command(name="setname", description="Update a member's Lore Name in the ORBAT")
 @app_commands.describe(
     member="The Discord member whose Lore Name you want to change",
-    new_name="The new Lore Name (e.g., Forename Surname)",
+    name="The new Lore Name (e.g., Forename Surname)",
 )
 async def setname_command(
     interaction: discord.Interaction,
