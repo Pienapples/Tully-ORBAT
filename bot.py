@@ -3,6 +3,7 @@ import os
 import re
 import aiohttp
 import discord
+import time
 from discord import app_commands
 from dotenv import load_dotenv
 
@@ -315,6 +316,80 @@ async def update_user_lore_name(
             return True, new_name
         return False, f"Update error (HTTP {resp.status})"
 
+_rank_cache: dict = {"options": [], "expires_at": 0.0}
+
+async def get_rank_options() -> list[str]:
+    """Fetches the 'Rank' select options from the Notion database (cached for 5 minutes)."""
+    now = time.time()
+    if _rank_cache["options"] and now < _rank_cache["expires_at"]:
+        return _rank_cache["options"]
+
+    url = f"https://api.notion.com/v1/databases/{NOTION_DATABASE_ID}"
+    headers = {
+        "Authorization": f"Bearer {NOTION_TOKEN}",
+        "Notion-Version": "2022-06-28",
+    }
+
+    async with aiohttp.ClientSession() as session:
+        async with session.get(url, headers=headers) as resp:
+            if resp.status != 200:
+                print(f"Nothion Schema Error: HTTP {resp.status}: {await resp.text()}")
+                return _rank_cache["options"]
+            data = await resp.json()
+
+        options = [
+            opt["name"]
+            for opt in data.get("properties", {})
+            .get("Rank", {})
+            .get("select", {})
+            .get("options", [])
+            if "name" in opt
+        ]
+        _rank_cache["options"] = options
+        _rank_cache["expires_at"] = now + 300  # Cache for 5 minutes
+        return options
+
+async def update_user_rank(
+        session: aiohttp.ClientSession, discord_username: str, new_rank: str
+) -> tuple[bool, str]:
+    """Finds a user's Notion page by Discord Username and updates their Rank selected option."""
+    headers = {
+        "Authorization": f"Bearer {NOTION_TOKEN}",
+        "Content-Type": "application/json",
+        "Notion-Version": "2022-06-28"
+    }
+
+    # 1. Look up the user's page
+    query_url = f"https://api.notion.com/v1/databases/{NOTION_DATABASE_ID}/query"
+    query_payload = {
+        "filter": {
+            "property": "Discord Username",
+            "rich_text": {"equals": discord_username},
+        }
+    }
+    async with session.post(query_url, headers=headers, json=query_payload) as resp:
+        if resp.status != 200:
+            return False, f"Query error (HTTP {resp.status})"
+        data = await resp.json()
+
+    results = data.get("results", [])
+    if not results:
+        return False, "Not found in ORBAT"
+
+    page_id = results[0]["id"]
+
+    # 2. Update the Rank select property
+    patch_url = f"https://api.notion.com/v1/pages/{page_id}"
+    patch_payload = {
+        "properties": {
+            "Rank": {"select": {"name": new_rank}}
+        }
+    }
+    async with session.patch(patch_url, headers=headers, json=patch_payload) as resp:
+        if resp.status == 200:
+            return True, new_rank
+        return False, f"Update error (HTTP {resp.status})"
+
 # --- Discord Bot Setup ---
 intents = discord.Intents.default()
 intents.message_content = True
@@ -464,6 +539,56 @@ async def setname_command(
         if ok:
             await interaction.followup.send(
                 f"✅ Updated **{member.display_name}** (`{member.name}`) Lore Name to **{result}**."
+            )
+        else:
+            await interaction.followup.send(
+                f"❌ Failed to update `**{member.name}**`: {result}"
+            )
+
+async def rank_autocomplete(
+        interaction: discord.Interaction, current: str
+) -> list[app_commands.Choice[str]]:
+    ranks = await get_rank_options()
+    return [
+        app_commands.Choice(name=r, value=r)
+        for r in ranks
+        if current.lower() in r.lower()
+    ][:25] # Discord only allows up to 25 autocomplete choices
+
+@tree.command(name="setrank", description="Update a member's Rank in the ORBAT")
+@app_commands.describe(
+    member="The Discord member whose Rank you want to change",
+    rank="Choose a Rank from the Notion ORBAT list",
+)
+@app_commands.autocomplete(rank=rank_autocomplete)
+async def setrank_command(
+    interaction: discord.Interaction,
+    member: discord.Member,
+    rank: str,
+):
+    # Restrict to Staff Roles
+    if not isinstance(interaction.user, discord.Member) or not any(role.id in STAFF_ROLE_IDS for role in interaction.user.roles):
+        await interaction.response.send_message(
+            "❌ You do not have permission to use this command.",
+            ephemeral=True
+        )
+        return
+    
+    await interaction.response.defer()
+
+    # Validate against Notion's list so typos don't create new ranks
+    valid_ranks = await get_rank_options()
+    if valid_ranks and rank not in valid_ranks:
+        await interaction.followup.send(
+            f"❌ `{rank}` is not a valid rank. Please choose a rank from the Notion ORBAT list."
+        )
+        return
+
+    async with aiohttp.ClientSession() as session:
+        ok, result = await update_user_rank(session, member.name, rank)
+        if ok:
+            await interaction.followup.send(
+                f"✅ Updated **{member.display_name}** (`{member.name}`) Rank to **{result}**."
             )
         else:
             await interaction.followup.send(
