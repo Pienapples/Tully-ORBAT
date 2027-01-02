@@ -448,7 +448,7 @@ async def addpoints_command(
 async def setname_command(
     interaction: discord.Interaction,
     member: discord.Member,
-    new_name: str,
+    name: str,
 ):
     # Restrict to Staff Roles
     if not isinstance(interaction.user, discord.Member) or not any(role.id in STAFF_ROLE_IDS for role in interaction.user.roles):
@@ -460,7 +460,7 @@ async def setname_command(
     await interaction.response.defer()
 
     async with aiohttp.ClientSession() as session:
-        ok, result = await update_user_lore_name(session, member.name, new_name)
+        ok, result = await update_user_lore_name(session, member.name, name)
         if ok:
             await interaction.followup.send(
                 f"✅ Updated **{member.display_name}** (`{member.name}`) Lore Name to **{result}**."
