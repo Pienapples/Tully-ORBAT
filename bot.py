@@ -272,6 +272,48 @@ async def increment_user_priority_point(
             return True, str(new_val)
         return False, f"Update error (HTTP {resp.status})"
 
+async def update_user_lore_name(
+        session: aiohttp.ClientSession, discord_username: str, new_name: str
+) -> tuple[bool, str]:
+    """Finds a user's Notion page by Discord Username and updates their Lore Name."""
+    headers = {
+        "Authorization": f"Bearer {NOTION_TOKEN}",
+        "Content-Type": "application/json",
+        "Notion-Version": "2022-06-28",
+    }
+
+    # 1. Look up the user's page
+    query_url = f"https://api.notion.com/v1/databases/{NOTION_DATABASE_ID}/query"
+    query_payload = {
+        "filter": {
+            "property": "Discord Username",
+            "rich_text": {"equals": discord_username},
+        }
+    }
+    async with session.post(query_url, headers=headers, json=query_payload) as resp:
+        if resp.status != 200:
+            return False, f"Query error (HTTP {resp.status})"
+        data = await resp.json()
+
+    results = data.get("results", [])
+    if not results:
+        return False, "Not found in ORBAT"
+
+    page_id = results[0]["id"]
+
+    # 2. Update the Lore Name property
+    patch_url = f"https://api.notion.com/v1/pages/{page_id}"
+    patch_payload = {
+        "properties": {
+            "Lore Name": {
+                "rich_text": [{"text": {"content": new_name}}]
+            }
+        }
+    }
+    async with session.patch(patch_url, headers=headers, json=patch_payload) as resp:
+        if resp.status == 200:
+            return True, new_name
+        return False, f"Update error (HTTP {resp.status})"
 
 # --- Discord Bot Setup ---
 intents = discord.Intents.default()
@@ -397,6 +439,35 @@ async def addpoints_command(
                 f"❌ Failed to update `**{member.name}**`: {result}"
             )
 
+@tree.command(name="setname", description="Update a member's Lore Name in the ORBAT")
+@app_commands.describe(
+    member="The Discord member whose Lore Name you want to change",
+    new_name="The new Lore Name (e.g., Forename Surname)",
+)
+async def setname_command(
+    interaction: discord.Interaction,
+    member: discord.Member,
+    name: str,
+):
+    # Restrict to Staff Roles
+    if not isinstance(interaction.user, discord.Member) or not any(role.id in STAFF_ROLE_IDS for role in interaction.user.roles):
+        await interaction.response.send_message(
+            "❌ You do not have permission to use this command.",
+            ephemeral=True
+        )
+        return
+    await interaction.response.defer()
+
+    async with aiohttp.ClientSession() as session:
+        ok, result = await update_user_lore_name(session, member.name, name)
+        if ok:
+            await interaction.followup.send(
+                f"✅ Updated **{member.display_name}** (`{member.name}`) Lore Name to **{result}**."
+            )
+        else:
+            await interaction.followup.send(
+                f"❌ Failed to update `**{member.name}**`: {result}"
+            )
 
 @bot.event
 async def on_raw_reaction_add(payload: discord.RawReactionActionEvent):
