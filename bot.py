@@ -439,6 +439,7 @@ async def addpoints_command(
                 f"❌ Failed to update `**{member.name}**`: {result}"
             )
 
+#Setname Command
 @tree.command(name="setname", description="Update a member's Lore Name in the ORBAT")
 @app_commands.describe(
     member="The Discord member whose Lore Name you want to change",
@@ -447,7 +448,7 @@ async def addpoints_command(
 async def setname_command(
     interaction: discord.Interaction,
     member: discord.Member,
-    name: str,
+    new_name: str,
 ):
     # Restrict to Staff Roles
     if not isinstance(interaction.user, discord.Member) or not any(role.id in STAFF_ROLE_IDS for role in interaction.user.roles):
@@ -459,7 +460,7 @@ async def setname_command(
     await interaction.response.defer()
 
     async with aiohttp.ClientSession() as session:
-        ok, result = await update_user_lore_name(session, member.name, name)
+        ok, result = await update_user_lore_name(session, member.name, new_name)
         if ok:
             await interaction.followup.send(
                 f"✅ Updated **{member.display_name}** (`{member.name}`) Lore Name to **{result}**."
